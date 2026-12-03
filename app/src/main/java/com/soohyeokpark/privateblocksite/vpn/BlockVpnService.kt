@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import com.soohyeokpark.privateblocksite.blocklist.BlockListStore
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.DatagramPacket
@@ -17,14 +18,20 @@ import kotlin.concurrent.thread
  * server address inside the TUN's own subnet. Everything else never enters the
  * tunnel, so regular browsing traffic is unaffected.
  *
- * Step 1/2 scope: relay DNS queries/responses verbatim, only logging the
- * queried domain name. No blocking yet (added in a later step).
+ * Queries for domains in [BlockListStore] get an NXDOMAIN reply synthesized
+ * locally; everything else is relayed to the upstream DNS server verbatim.
  */
 class BlockVpnService : VpnService() {
 
     private var tunInterface: ParcelFileDescriptor? = null
     private val running = AtomicBoolean(false)
     private var relayThread: Thread? = null
+    private lateinit var blockListStore: BlockListStore
+
+    override fun onCreate() {
+        super.onCreate()
+        blockListStore = BlockListStore(this)
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -93,8 +100,25 @@ class BlockVpnService : VpnService() {
             if (packet.destinationPort != 53) continue
 
             val payload = packet.payload.copyOf()
-            val queryName = DnsMessage.parseQueryName(payload)
-            Log.i(TAG, "DNS query: ${queryName ?: "(unparsed)"}")
+            val query = DnsMessage.parseQuery(payload)
+            Log.i(TAG, "DNS query: ${query?.name ?: "(unparsed)"}")
+
+            if (query != null && isBlocked(query.name)) {
+                Log.i(TAG, "Blocking ${query.name}")
+                try {
+                    val reply = Ipv4UdpPacket.build(
+                        sourceAddress = packet.destinationAddress,
+                        sourcePort = 53,
+                        destinationAddress = packet.sourceAddress,
+                        destinationPort = packet.sourcePort,
+                        payload = DnsMessage.buildNxDomainResponse(payload, query),
+                    )
+                    output.write(reply)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to write NXDOMAIN response", e)
+                }
+                continue
+            }
 
             thread(name = "dns-query") {
                 try {
@@ -103,6 +127,14 @@ class BlockVpnService : VpnService() {
                     Log.w(TAG, "DNS relay failed", e)
                 }
             }
+        }
+    }
+
+    private fun isBlocked(queryName: String): Boolean {
+        val domains = blockListStore.getDomains()
+        return domains.any { blocked ->
+            queryName.equals(blocked, ignoreCase = true) ||
+                queryName.endsWith(".$blocked", ignoreCase = true)
         }
     }
 
