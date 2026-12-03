@@ -4,22 +4,28 @@ import android.content.Intent
 import android.net.VpnService
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -27,10 +33,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.soohyeokpark.privateblocksite.blocklist.BlockListStore
 import com.soohyeokpark.privateblocksite.vpn.BlockVpnService
 
 class MainActivity : ComponentActivity() {
     private var isVpnRunning = mutableStateOf(false)
+    private lateinit var blockListStore: BlockListStore
 
     private val vpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -43,14 +51,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        blockListStore = BlockListStore(this)
         enableEdgeToEdge()
         setContent {
             MaterialTheme {
                 Scaffold { innerPadding ->
-                    VpnControlScreen(
+                    HomeScreen(
                         modifier = Modifier.padding(innerPadding),
-                        isRunning = isVpnRunning.value,
-                        onToggle = ::toggleVpn,
+                        isVpnRunning = isVpnRunning.value,
+                        onToggleVpn = ::toggleVpn,
+                        store = blockListStore,
                     )
                 }
             }
@@ -75,21 +85,62 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun VpnControlScreen(
+fun HomeScreen(
     modifier: Modifier = Modifier,
-    isRunning: Boolean,
-    onToggle: () -> Unit,
+    isVpnRunning: Boolean,
+    onToggleVpn: () -> Unit,
+    store: BlockListStore,
 ) {
+    val domains = remember { mutableStateListOf<String>().apply { addAll(store.getDomains()) } }
+    var newDomain by remember { mutableStateOf("") }
+
     Surface(modifier = modifier.fillMaxSize()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+            Text(text = "private-block-site")
+            Text(text = if (isVpnRunning) "VPN 실행 중" else "VPN 꺼짐")
+            Button(onClick = onToggleVpn) {
+                Text(text = if (isVpnRunning) "VPN 끄기" else "VPN 켜기")
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
+
+            Text(text = "차단 목록")
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(text = "private-block-site")
-                Text(text = if (isRunning) "VPN 실행 중" else "VPN 꺼짐")
-                Button(onClick = onToggle) {
-                    Text(text = if (isRunning) "VPN 끄기" else "VPN 켜기")
+                OutlinedTextField(
+                    value = newDomain,
+                    onValueChange = { newDomain = it },
+                    label = { Text("도메인 추가") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(onClick = {
+                    domains.clear()
+                    domains.addAll(store.addDomain(newDomain))
+                    newDomain = ""
+                }) {
+                    Text("추가")
+                }
+            }
+
+            LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                items(domains) { domain ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(text = domain)
+                        TextButton(onClick = {
+                            domains.clear()
+                            domains.addAll(store.removeDomain(domain))
+                        }) {
+                            Text("삭제")
+                        }
+                    }
                 }
             }
         }
@@ -98,8 +149,13 @@ fun VpnControlScreen(
 
 @Preview(showBackground = true)
 @Composable
-fun VpnControlScreenPreview() {
+fun HomeScreenPreview() {
     MaterialTheme {
-        VpnControlScreen(isRunning = false, onToggle = {})
+        Surface {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(text = "private-block-site")
+                Text(text = "VPN 꺼짐")
+            }
+        }
     }
 }
