@@ -17,8 +17,8 @@ import kotlin.concurrent.thread
  * server address inside the TUN's own subnet. Everything else never enters the
  * tunnel, so regular browsing traffic is unaffected.
  *
- * Step 1 scope: relay DNS queries/responses verbatim, no domain inspection or
- * blocking yet (added in later steps).
+ * Step 1/2 scope: relay DNS queries/responses verbatim, only logging the
+ * queried domain name. No blocking yet (added in a later step).
  */
 class BlockVpnService : VpnService() {
 
@@ -93,6 +93,9 @@ class BlockVpnService : VpnService() {
             if (packet.destinationPort != 53) continue
 
             val payload = packet.payload.copyOf()
+            val queryName = DnsMessage.parseQueryName(payload)
+            Log.i(TAG, "DNS query: ${queryName ?: "(unparsed)"}")
+
             thread(name = "dns-query") {
                 try {
                     forwardDnsQuery(packet, payload, output)
