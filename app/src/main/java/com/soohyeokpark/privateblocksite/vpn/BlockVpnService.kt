@@ -1,9 +1,14 @@
 package com.soohyeokpark.privateblocksite.vpn
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import com.soohyeokpark.privateblocksite.R
 import com.soohyeokpark.privateblocksite.blocklist.BlockListStore
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -31,6 +36,7 @@ class BlockVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         blockListStore = BlockListStore(this)
+        createNotificationChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -70,6 +76,7 @@ class BlockVpnService : VpnService() {
         }
         tunInterface = established
         running.set(true)
+        startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
         relayThread = thread(name = "dns-relay") { relayLoop(established) }
     }
 
@@ -79,8 +86,26 @@ class BlockVpnService : VpnService() {
         relayThread = null
         tunInterface?.close()
         tunInterface = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
+
+    private fun createNotificationChannel() {
+        val channel = NotificationChannel(
+            NOTIFICATION_CHANNEL_ID,
+            "VPN 차단 서비스",
+            NotificationManager.IMPORTANCE_LOW,
+        )
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    }
+
+    private fun buildNotification(): Notification =
+        Notification.Builder(this, NOTIFICATION_CHANNEL_ID)
+            .setContentTitle("private-block-site")
+            .setContentText("지정한 사이트를 차단하는 중입니다")
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setOngoing(true)
+            .build()
 
     private fun relayLoop(tun: ParcelFileDescriptor) {
         val input = FileInputStream(tun.fileDescriptor)
@@ -166,6 +191,8 @@ class BlockVpnService : VpnService() {
         const val ACTION_STOP = "com.soohyeokpark.privateblocksite.vpn.STOP"
 
         private const val TAG = "BlockVpnService"
+        private const val NOTIFICATION_CHANNEL_ID = "block_vpn_service"
+        private const val NOTIFICATION_ID = 1
         private const val TUN_CLIENT_ADDRESS = "10.111.222.1"
         private const val FAKE_DNS_ADDRESS = "10.111.222.2"
         private const val UPSTREAM_DNS = "8.8.8.8"

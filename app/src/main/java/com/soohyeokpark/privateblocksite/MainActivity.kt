@@ -1,8 +1,14 @@
 package com.soohyeokpark.privateblocksite
 
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.net.VpnService
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -38,6 +44,7 @@ import com.soohyeokpark.privateblocksite.vpn.BlockVpnService
 
 class MainActivity : ComponentActivity() {
     private var isVpnRunning = mutableStateOf(false)
+    private var isIgnoringBatteryOptimizations = mutableStateOf(false)
     private lateinit var blockListStore: BlockListStore
 
     private val vpnPermissionLauncher = registerForActivityResult(
@@ -49,9 +56,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {}
+
+    private val batteryOptimizationLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { refreshBatteryOptimizationState() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         blockListStore = BlockListStore(this)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
         enableEdgeToEdge()
         setContent {
             MaterialTheme {
@@ -60,10 +78,34 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.padding(innerPadding),
                         isVpnRunning = isVpnRunning.value,
                         onToggleVpn = ::toggleVpn,
+                        isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations.value,
+                        onRequestIgnoreBatteryOptimizations = ::requestIgnoreBatteryOptimizations,
                         store = blockListStore,
                     )
                 }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshBatteryOptimizationState()
+    }
+
+    private fun refreshBatteryOptimizationState() {
+        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        isIgnoringBatteryOptimizations.value = powerManager.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    private fun requestIgnoreBatteryOptimizations() {
+        val intent = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:$packageName"),
+        )
+        try {
+            batteryOptimizationLauncher.launch(intent)
+        } catch (e: ActivityNotFoundException) {
+            // Some device images don't ship this settings screen; nothing to fall back to here.
         }
     }
 
@@ -89,6 +131,8 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
     isVpnRunning: Boolean,
     onToggleVpn: () -> Unit,
+    isIgnoringBatteryOptimizations: Boolean,
+    onRequestIgnoreBatteryOptimizations: () -> Unit,
     store: BlockListStore,
 ) {
     val domains = remember { mutableStateListOf<String>().apply { addAll(store.getDomains()) } }
@@ -100,6 +144,16 @@ fun HomeScreen(
             Text(text = if (isVpnRunning) "VPN 실행 중" else "VPN 꺼짐")
             Button(onClick = onToggleVpn) {
                 Text(text = if (isVpnRunning) "VPN 끄기" else "VPN 켜기")
+            }
+
+            if (!isIgnoringBatteryOptimizations) {
+                Text(
+                    text = "배터리 최적화 제외가 필요합니다 (화면이 꺼져도 차단이 계속 동작하려면 필요)",
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                Button(onClick = onRequestIgnoreBatteryOptimizations) {
+                    Text("배터리 최적화 제외 요청")
+                }
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
