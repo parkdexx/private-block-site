@@ -1,0 +1,140 @@
+package com.soohyeokpark.privateblocksite.vpn
+
+import android.content.Intent
+import android.net.VpnService
+import android.os.ParcelFileDescriptor
+import android.util.Log
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+
+/**
+ * Local VPN that captures only DNS traffic (UDP/53) by advertising a fake DNS
+ * server address inside the TUN's own subnet. Everything else never enters the
+ * tunnel, so regular browsing traffic is unaffected.
+ *
+ * Step 1 scope: relay DNS queries/responses verbatim, no domain inspection or
+ * blocking yet (added in later steps).
+ */
+class BlockVpnService : VpnService() {
+
+    private var tunInterface: ParcelFileDescriptor? = null
+    private val running = AtomicBoolean(false)
+    private var relayThread: Thread? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopVpn()
+                return START_NOT_STICKY
+            }
+            else -> startVpn()
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        stopVpn()
+        super.onDestroy()
+    }
+
+    override fun onRevoke() {
+        stopVpn()
+        super.onRevoke()
+    }
+
+    private fun startVpn() {
+        if (running.get()) return
+
+        val builder = Builder()
+            .setSession("private-block-site")
+            .setMtu(MTU)
+            .addAddress(TUN_CLIENT_ADDRESS, 24)
+            .addDnsServer(FAKE_DNS_ADDRESS)
+
+        val established = builder.establish()
+        if (established == null) {
+            Log.e(TAG, "Failed to establish VPN interface")
+            return
+        }
+        tunInterface = established
+        running.set(true)
+        relayThread = thread(name = "dns-relay") { relayLoop(established) }
+    }
+
+    private fun stopVpn() {
+        running.set(false)
+        relayThread?.interrupt()
+        relayThread = null
+        tunInterface?.close()
+        tunInterface = null
+        stopSelf()
+    }
+
+    private fun relayLoop(tun: ParcelFileDescriptor) {
+        val input = FileInputStream(tun.fileDescriptor)
+        val output = FileOutputStream(tun.fileDescriptor)
+        val buffer = ByteArray(MTU)
+
+        while (running.get()) {
+            val length = try {
+                input.read(buffer)
+            } catch (e: Exception) {
+                if (running.get()) Log.e(TAG, "TUN read failed", e)
+                break
+            }
+            if (length <= 0) continue
+
+            val packet = Ipv4UdpPacket.parse(buffer, length) ?: continue
+            if (packet.destinationPort != 53) continue
+
+            val payload = packet.payload.copyOf()
+            thread(name = "dns-query") {
+                try {
+                    forwardDnsQuery(packet, payload, output)
+                } catch (e: Exception) {
+                    Log.w(TAG, "DNS relay failed", e)
+                }
+            }
+        }
+    }
+
+    private fun forwardDnsQuery(packet: Ipv4UdpPacket, payload: ByteArray, output: FileOutputStream) {
+        val socket = DatagramSocket()
+        protect(socket)
+        socket.soTimeout = DNS_TIMEOUT_MS
+        socket.use {
+            val upstream = InetAddress.getByName(UPSTREAM_DNS)
+            it.send(DatagramPacket(payload, payload.size, upstream, 53))
+
+            val responseBuffer = ByteArray(MTU)
+            val responsePacket = DatagramPacket(responseBuffer, responseBuffer.size)
+            it.receive(responsePacket)
+
+            val reply = Ipv4UdpPacket.build(
+                sourceAddress = packet.destinationAddress,
+                sourcePort = 53,
+                destinationAddress = packet.sourceAddress,
+                destinationPort = packet.sourcePort,
+                payload = responsePacket.data.copyOf(responsePacket.length),
+            )
+            output.write(reply)
+        }
+    }
+
+    companion object {
+        const val ACTION_START = "com.soohyeokpark.privateblocksite.vpn.START"
+        const val ACTION_STOP = "com.soohyeokpark.privateblocksite.vpn.STOP"
+
+        private const val TAG = "BlockVpnService"
+        private const val TUN_CLIENT_ADDRESS = "10.111.222.1"
+        private const val FAKE_DNS_ADDRESS = "10.111.222.2"
+        private const val UPSTREAM_DNS = "8.8.8.8"
+        private const val DNS_TIMEOUT_MS = 5000
+        private const val MTU = 1500
+    }
+}
