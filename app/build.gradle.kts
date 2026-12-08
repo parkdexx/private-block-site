@@ -1,6 +1,21 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+}
+
+// Release signing lives outside the repo. local.properties (gitignored) points at
+// a keystore.properties file holding storeFile/storePassword/keyAlias/keyPassword.
+// Without it, release builds are produced unsigned instead of failing.
+val signingProperties: Properties? = run {
+    val localProps = Properties()
+    val localFile = rootProject.file("local.properties")
+    if (localFile.exists()) localFile.inputStream().use { localProps.load(it) }
+    val path = localProps.getProperty("signing.properties") ?: return@run null
+    val file = file(path)
+    if (!file.exists()) return@run null
+    Properties().apply { file.inputStream().use { load(it) } }
 }
 
 android {
@@ -15,8 +30,20 @@ android {
         versionName = "0.1"
     }
 
+    signingConfigs {
+        if (signingProperties != null) {
+            create("release") {
+                storeFile = file(signingProperties.getProperty("storeFile"))
+                storePassword = signingProperties.getProperty("storePassword")
+                keyAlias = signingProperties.getProperty("keyAlias")
+                keyPassword = signingProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
