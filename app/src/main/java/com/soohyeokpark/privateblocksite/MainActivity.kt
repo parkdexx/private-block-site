@@ -41,19 +41,18 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.soohyeokpark.privateblocksite.blocklist.BlockListStore
 import com.soohyeokpark.privateblocksite.vpn.BlockVpnService
+import com.soohyeokpark.privateblocksite.vpn.VpnStateStore
 
 class MainActivity : ComponentActivity() {
     private var isVpnRunning = mutableStateOf(false)
     private var isIgnoringBatteryOptimizations = mutableStateOf(false)
     private lateinit var blockListStore: BlockListStore
+    private lateinit var vpnStateStore: VpnStateStore
 
     private val vpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        if (result.resultCode == RESULT_OK) {
-            startService(Intent(this, BlockVpnService::class.java).setAction(BlockVpnService.ACTION_START))
-            isVpnRunning.value = true
-        }
+        if (result.resultCode == RESULT_OK) startVpn()
     }
 
     private val notificationPermissionLauncher = registerForActivityResult(
@@ -67,6 +66,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         blockListStore = BlockListStore(this)
+        vpnStateStore = VpnStateStore(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -89,6 +89,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        isVpnRunning.value = vpnStateStore.isEnabled
         refreshBatteryOptimizationState()
     }
 
@@ -111,6 +112,7 @@ class MainActivity : ComponentActivity() {
 
     private fun toggleVpn() {
         if (isVpnRunning.value) {
+            vpnStateStore.isEnabled = false
             startService(Intent(this, BlockVpnService::class.java).setAction(BlockVpnService.ACTION_STOP))
             isVpnRunning.value = false
             return
@@ -120,9 +122,14 @@ class MainActivity : ComponentActivity() {
         if (prepareIntent != null) {
             vpnPermissionLauncher.launch(prepareIntent)
         } else {
-            startService(Intent(this, BlockVpnService::class.java).setAction(BlockVpnService.ACTION_START))
-            isVpnRunning.value = true
+            startVpn()
         }
+    }
+
+    private fun startVpn() {
+        vpnStateStore.isEnabled = true
+        startService(Intent(this, BlockVpnService::class.java).setAction(BlockVpnService.ACTION_START))
+        isVpnRunning.value = true
     }
 }
 

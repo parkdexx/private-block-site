@@ -56,12 +56,19 @@ class BlockVpnService : VpnService() {
     }
 
     override fun onRevoke() {
+        // Another VPN took over or the user revoked consent in system settings:
+        // don't try to come back on the next boot.
+        VpnStateStore(this).isEnabled = false
         stopVpn()
         super.onRevoke()
     }
 
     private fun startVpn() {
         if (running.get()) return
+
+        // Enter the foreground before anything can fail: when started via
+        // startForegroundService (boot), skipping this crashes the app.
+        startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
 
         val builder = Builder()
             .setSession("private-block-site")
@@ -72,11 +79,11 @@ class BlockVpnService : VpnService() {
         val established = builder.establish()
         if (established == null) {
             Log.e(TAG, "Failed to establish VPN interface")
+            stopVpn()
             return
         }
         tunInterface = established
         running.set(true)
-        startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
         relayThread = thread(name = "dns-relay") { relayLoop(established) }
     }
 
